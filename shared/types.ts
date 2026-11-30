@@ -30,6 +30,8 @@ export interface Config {
   aiTag: string; // appended to every AI message; "" = off
   ignoreBots: boolean;
   saveSecrets: boolean;
+  slurFilter: boolean; // block the n-word (and dodges of it) in AI output
+  blockedWords: string; // extra blocked words, one per line or comma-separated
   watched: WatchedChannel[];
 }
 

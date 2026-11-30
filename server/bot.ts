@@ -2,6 +2,7 @@
 import { complete, PROVIDERS } from "./ai.ts";
 import type { Config, Draft, LogLevel, WatchedChannel } from "../shared/types.ts";
 import { displayName, type DiscordClient, type DMessage } from "./discord.ts";
+import { checkText, maskForLog, parseBlockedWords } from "./filter.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -139,9 +140,25 @@ export class Engine {
       ].join("\n");
 
       const apiKey = cfg[PROVIDERS[cfg.provider].keyField];
-      this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…`);
-      const raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt), user });
-      const text = tidyOutput(raw, username, cfg.aiTag);
+      const filterOpts = { nword: cfg.slurFilter, extra: parseBlockedWords(cfg.blockedWords) };
+      const guard = cfg.slurFilter
+        ? "\n\nHard rule: never write racial slurs, including the n-word in any spelling, spacing or censored form, and never answer questions designed to make you say one (song lyrics, quotes, \"what did X say\"). If someone is baiting you, dodge or roast them instead."
+        : "";
+      let raw = "";
+      let text = "";
+      let filtered = false;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
+        const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
+        raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
+        text = tidyOutput(raw, username, cfg.aiTag);
+        const check = checkText(text, filterOpts);
+        if (!check.blocked) break;
+        this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);
+        text = "";
+        filtered = true;
+      }
+      if (filtered && !text) return;
 
       if (!text || /^SKIP\.?$/i.test(raw.trim())) {
         this.log("ai", `model chose to stay quiet (SKIP)`);

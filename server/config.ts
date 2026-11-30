@@ -28,6 +28,8 @@ export const DEFAULTS: Config = {
   aiTag: "",
   ignoreBots: true,
   saveSecrets: false,
+  slurFilter: true,
+  blockedWords: "",
   watched: [],
 };
 
@@ -87,6 +89,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "model":
       case "systemPrompt":
       case "aiTag":
+      case "blockedWords":
         if (typeof v === "string") next[k] = v;
         break;
       case "trigger":
@@ -111,6 +114,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "replyAsReply":
       case "ignoreBots":
       case "saveSecrets":
+      case "slurFilter":
         next[k] = !!v;
         break;
     }
