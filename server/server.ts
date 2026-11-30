@@ -1,0 +1,339 @@
+// discordMCP — localhost control panel server. Run: node server/server.ts [--port 7171] [--no-open] [--dev]
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { extname, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { complete, listModels, PROVIDERS } from "./ai.ts";
+import { channelLabel, Engine } from "./bot.ts";
+import type { AppState } from "../shared/types.ts";
+import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
+import { DiscordClient, displayName, type DChannel } from "./discord.ts";
+
+// ---------- CLI ----------
+const args = process.argv.slice(2);
+const hasFlag = (n: string) => args.includes(`--${n}`);
+const opt = (n: string, def: string) => {
+  const i = args.indexOf(`--${n}`);
+  return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : def;
+};
+if (hasFlag("help") || hasFlag("h")) {
+  console.log(`discordMCP — let an AI reply in Discord as you
+
+Usage: npm start -- [options]      (or: node server/server.ts [options])
+
+  --port <n>     port to serve the panel on (default 7171, or $PORT)
+  --no-open      don't open the browser automatically
+  --dev          also trust the Vite dev server origin (localhost:5173); used by "npm run dev"
+  --help         show this
+
+Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY`);
+  process.exit(0);
+}
+const PORT = Number(opt("port", process.env.PORT ?? "7171"));
+const HOST = "127.0.0.1"; // never expose your token-holding server to the LAN
+const DEV = hasFlag("dev");
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS, ...(DEV ? ["localhost:5173", "127.0.0.1:5173"] : [])]);
+const WEB_DIR = fileURLToPath(new URL("../dist/web/", import.meta.url));
+
+// ---------- State ----------
+let cfg: Config = loadConfig();
+let dc: DiscordClient | null = null;
+let gatewayState = "closed";
+const sse = new Set<ServerResponse>();
+const logRing: unknown[] = [];
+
+function broadcast(event: string, data: unknown) {
+  if (event === "log") {
+    logRing.push(data);
+    if (logRing.length > 300) logRing.shift();
+  }
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of sse) res.write(payload);
+}
+
+const engine = new Engine(() => cfg, () => dc, broadcast);
+
+function setCfg(next: Config) {
+  cfg = next;
+  saveConfig(cfg);
+}
+
+function state(): AppState {
+  return {
+    config: publicConfig(cfg),
+    providers: PROVIDERS,
+    user: dc?.user ?? null,
+    gateway: gatewayState,
+    running: engine.running,
+    drafts: [...engine.drafts.values()],
+  };
+}
+
+async function connectDiscord() {
+  if (!cfg.discordToken) throw new Error("Paste your Discord token first");
+  dc?.disconnect();
+  const client = new DiscordClient(cfg.discordToken);
+  client.on("status", (s: string) => {
+    gatewayState = s;
+    broadcast("gateway", s);
+    if (s === "ready" || s === "resumed") {
+      engine.log("info", `gateway ${s} as ${client.user ? displayName(client.user) : "?"}`);
+      for (const w of cfg.watched) if (w.guildId) client.subscribe(w.guildId, w.id);
+    } else if (s === "reconnecting") engine.log("warn", "gateway dropped, reconnecting…");
+  });
+  client.on("message", (m) => void engine.onMessage(m));
+  client.on("fatal", (e: Error) => {
+    engine.running = false;
+    engine.log("error", e.message);
+    broadcast("state", state());
+  });
+  dc = client;
+  const user = await client.login();
+  engine.log("info", `logged in as ${displayName(user)} (@${user.username})`);
+  return user;
+}
+
+// ---------- HTTP helpers ----------
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, any>> {
+  let size = 0;
+  const chunks: Buffer[] = [];
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 1_000_000) throw new Error("Body too large");
+    chunks.push(c as Buffer);
+  }
+  if (!chunks.length) return {};
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** Blocks DNS-rebinding and cross-site requests so random websites can't drive your account. */
+function trusted(req: IncomingMessage): boolean {
+  if (!ALLOWED_HOSTS.has(req.headers.host ?? "")) return false;
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin.replace(/^https?:\/\//, ""))) return false;
+  if (req.method !== "GET" && req.headers["x-dmcp"] !== "1") return false; // custom header forces a CORS preflight we never answer
+  return true;
+}
+
+function needDc(): DiscordClient {
+  if (!dc?.user) throw new Error("Not connected to Discord");
+  return dc;
+}
+
+const TEXT_TYPES = new Set([0, 2, 5]); // text, voice (has text chat), announcement
+
+function dmLabel(c: DChannel) {
+  if (c.name) return c.name;
+  return (c.recipients ?? []).map(displayName).join(", ") || "Unknown DM";
+}
+
+// ---------- Routes ----------
+type Handler = (req: IncomingMessage, res: ServerResponse, params: string[]) => Promise<void> | void;
+const routes: [string, RegExp, Handler][] = [
+  ["GET", /^\/api\/state$/, (_q, res) => json(res, 200, state())],
+
+  ["GET", /^\/api\/events$/, (req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
+    res.write(`event: state\ndata: ${JSON.stringify(state())}\n\n`);
+    res.write(`event: backlog\ndata: ${JSON.stringify(logRing)}\n\n`);
+    sse.add(res);
+    const ping = setInterval(() => res.write(": ping\n\n"), 25_000);
+    req.on("close", () => {
+      clearInterval(ping);
+      sse.delete(res);
+    });
+  }],
+
+  ["POST", /^\/api\/config$/, async (req, res) => {
+    const patch = await readBody(req);
+    const next = applyPatch(cfg, patch);
+    // switching provider without choosing a model → use that provider's default
+    if (patch.provider && patch.provider !== cfg.provider && patch.model === undefined) next.model = PROVIDERS[next.provider].defaultModel;
+    setCfg(next);
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/connect$/, async (req, res) => {
+    const body = await readBody(req);
+    if (typeof body.token === "string" && body.token.trim()) setCfg(applyPatch(cfg, { discordToken: body.token }));
+    try {
+      await connectDiscord();
+    } catch (e) {
+      dc?.disconnect();
+      dc = null;
+      throw e;
+    }
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/disconnect$/, (_q, res) => {
+    engine.running = false;
+    dc?.disconnect();
+    dc = null;
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["GET", /^\/api\/guilds$/, async (_q, res) => {
+    const g = await needDc().guilds();
+    json(res, 200, g.map((x) => ({ id: x.id, name: x.name, icon: x.icon ? `https://cdn.discordapp.com/icons/${x.id}/${x.icon}.png?size=64` : null })));
+  }],
+
+  ["GET", /^\/api\/guilds\/(\d+)\/channels$/, async (_q, res, [guildId]) => {
+    const all = await needDc().guildChannels(guildId);
+    const cats = new Map(all.filter((c) => c.type === 4).map((c) => [c.id, c]));
+    const pos = (c?: DChannel) => c?.position ?? 0;
+    const list = all
+      .filter((c) => TEXT_TYPES.has(c.type))
+      .sort((a, b) => {
+        const ca = a.parent_id ? cats.get(a.parent_id) : undefined;
+        const cb = b.parent_id ? cats.get(b.parent_id) : undefined;
+        return (ca ? pos(ca) + 1 : 0) - (cb ? pos(cb) + 1 : 0) || (a.type === 2 ? 1 : 0) - (b.type === 2 ? 1 : 0) || pos(a) - pos(b);
+      })
+      .map((c) => ({ id: c.id, name: c.name ?? "?", type: c.type, category: c.parent_id ? cats.get(c.parent_id)?.name ?? null : null }));
+    json(res, 200, list);
+  }],
+
+  ["GET", /^\/api\/dms$/, async (_q, res) => {
+    const list = await needDc().dms();
+    const key = (c: DChannel) => BigInt(c.last_message_id ?? "0");
+    list.sort((a, b) => (key(b) > key(a) ? 1 : key(b) < key(a) ? -1 : 0));
+    json(res, 200, list.filter((c) => c.type === 1 || c.type === 3).map((c) => ({ id: c.id, name: dmLabel(c), type: c.type })));
+  }],
+
+  ["POST", /^\/api\/watch$/, async (req, res) => {
+    const { channel, on } = await readBody(req);
+    const w = channel as WatchedChannel;
+    if (!w?.id || !/^\d+$/.test(w.id)) throw new Error("Bad channel");
+    const clean: WatchedChannel = { id: w.id, name: String(w.name ?? "?"), guildId: w.guildId ? String(w.guildId) : null, guildName: String(w.guildName ?? "") };
+    const rest = cfg.watched.filter((x) => x.id !== clean.id);
+    setCfg({ ...cfg, watched: on ? [...rest, clean] : rest });
+    if (on) {
+      engine.log("info", `watching ${channelLabel(clean)}`);
+      if (clean.guildId && dc) dc.subscribe(clean.guildId, clean.id);
+    } else engine.log("info", `stopped watching ${channelLabel(clean)}`);
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/run$/, async (req, res) => {
+    const { running } = await readBody(req);
+    if (running) {
+      needDc();
+      if (!cfg[PROVIDERS[cfg.provider].keyField]) throw new Error(`Add a ${PROVIDERS[cfg.provider].label} API key first`);
+      if (!cfg.watched.length) throw new Error("Pick at least one channel to watch");
+    }
+    engine.running = !!running;
+    engine.log("info", engine.running ? `▶ started (${cfg.trigger} trigger, ${cfg.sendMode} mode)` : "■ stopped");
+    broadcast("state", state());
+    json(res, 200, state());
+  }],
+
+  ["POST", /^\/api\/reply-now$/, async (req, res) => {
+    const { channelId } = await readBody(req);
+    needDc();
+    void engine.replyNow(String(channelId)).catch((e) => engine.log("error", (e as Error).message));
+    json(res, 200, { ok: true });
+  }],
+
+  ["POST", /^\/api\/drafts\/([\w-]+)\/send$/, async (req, res, [id]) => {
+    const { content } = await readBody(req);
+    await engine.sendDraft(id, typeof content === "string" ? content : undefined);
+    json(res, 200, { ok: true });
+  }],
+
+  ["POST", /^\/api\/drafts\/([\w-]+)\/discard$/, (_q, res, [id]) => {
+    engine.discardDraft(id);
+    json(res, 200, { ok: true });
+  }],
+
+  ["GET", /^\/api\/models$/, async (_q, res) => {
+    json(res, 200, await listModels(cfg.provider, cfg[PROVIDERS[cfg.provider].keyField]));
+  }],
+
+  ["POST", /^\/api\/test-ai$/, async (_q, res) => {
+    const out = await complete({
+      provider: cfg.provider,
+      apiKey: cfg[PROVIDERS[cfg.provider].keyField],
+      model: cfg.model,
+      maxTokens: 100,
+      system: "You are a quick connectivity test.",
+      user: "Say hi in under 10 words, in a funny way.",
+    });
+    json(res, 200, { text: out });
+  }],
+];
+
+// ---------- Static React build (dist/web) ----------
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+};
+
+function serveStatic(urlPath: string, res: ServerResponse) {
+  if (!existsSync(WEB_DIR + "index.html")) {
+    res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(DEV ? "Dev mode: open http://localhost:5173 (Vite) instead." : "Panel not built yet. Run `npm start` (it builds first) or `npm run build`.");
+    return;
+  }
+  let file = normalize(WEB_DIR + decodeURIComponent(urlPath).replace(/^\/+/, ""));
+  if (!file.startsWith(normalize(WEB_DIR)) ) file = WEB_DIR + "index.html"; // path traversal guard
+  if (!existsSync(file) || statSync(file).isDirectory()) file = WEB_DIR + "index.html"; // SPA fallback
+  const ext = extname(file);
+  res.writeHead(200, {
+    "Content-Type": MIME[ext] ?? "application/octet-stream",
+    "Cache-Control": file.includes(`${sep}assets${sep}`) ? "public, max-age=31536000, immutable" : "no-store",
+  });
+  res.end(readFileSync(file));
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    if (!trusted(req)) return json(res, 403, { error: "Forbidden (only http://localhost:" + PORT + " may use this panel)" });
+    const path = (req.url ?? "/").split("?")[0];
+    for (const [method, re, handler] of routes) {
+      const m = path.match(re);
+      if (m && req.method === method) return await handler(req, res, m.slice(1));
+    }
+    if (req.method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
+    json(res, 404, { error: "Not found" });
+  } catch (e) {
+    engine.log("error", `${req.method} ${(req.url ?? "").split("?")[0]}: ${(e as Error).message}`);
+    if (!res.headersSent) json(res, 500, { error: (e as Error).message });
+  }
+});
+
+server.listen(PORT, HOST, async () => {
+  const url = DEV ? "http://localhost:5173" : `http://localhost:${PORT}`;
+  console.log(`\n  discordMCP running → ${url}${DEV ? `  (API on :${PORT})` : ""}\n  (Ctrl+C to quit)\n`);
+  if (cfg.discordToken) {
+    connectDiscord()
+      .then(() => broadcast("state", state()))
+      .catch((e) => engine.log("error", `auto-connect failed: ${(e as Error).message}`));
+  }
+  if (!hasFlag("no-open") && !DEV) {
+    const [cmd, cmdArgs] =
+      process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
+    spawn(cmd as string, cmdArgs as string[], { stdio: "ignore", detached: true }).on("error", () => {}).unref();
+  }
+});
+
+process.on("SIGINT", () => {
+  dc?.disconnect();
+  process.exit(0);
+});
