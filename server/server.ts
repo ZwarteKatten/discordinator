@@ -333,6 +333,20 @@ server.listen(PORT, HOST, async () => {
   }
 });
 
+server.on("error", (e: NodeJS.ErrnoException) => {
+  if (e.code === "EADDRINUSE") {
+    console.error(`
+  ✖ Port ${PORT} is already in use, probably by an older discordMCP that's still running.
+    That old server would keep serving the panel with outdated code, so stop it first:
+      • close the other terminal running it (or press Ctrl+C there), or
+      • PowerShell:  Get-NetTCPConnection -LocalPort ${PORT} -State Listen | % { Stop-Process -Id $_.OwningProcess }
+    Or run this one on another port:  npm start -- --port ${PORT + 1}
+`);
+    process.exit(1);
+  }
+  throw e;
+});
+
 process.on("SIGINT", () => {
   dc?.disconnect();
   process.exit(0);
