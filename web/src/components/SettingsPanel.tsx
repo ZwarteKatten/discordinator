@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { AtSign, Bot, Brain, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RefreshCw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
+import { AtSign, Bot, Brain, Cpu, ShieldCheck, FlaskConical, Hand, MessagesSquare, PencilLine, RefreshCw, Send, SlidersHorizontal, Sparkles, Theater } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppState, ProviderId, SendMode, TriggerMode } from "../../../shared/types.ts";
 import { api } from "../api.ts";
@@ -18,6 +18,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
 
   const [prompt, setPrompt] = useState(c.systemPrompt);
   const [model, setModel] = useState(c.model);
+  const [baseUrl, setBaseUrl] = useState(c.lmBaseUrl);
   const [tag, setTag] = useState(c.aiTag);
   const [blocked, setBlocked] = useState(c.blockedWords);
   const [models, setModels] = useState<string[]>([]);
@@ -25,12 +26,16 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
   const [testing, setTesting] = useState(false);
   useEffect(() => setPrompt(c.systemPrompt), [c.systemPrompt]);
   useEffect(() => setModel(c.model), [c.model]);
+  useEffect(() => setBaseUrl(c.lmBaseUrl), [c.lmBaseUrl]);
   useEffect(() => setTag(c.aiTag), [c.aiTag]);
   useEffect(() => setBlocked(c.blockedWords), [c.blockedWords]);
   useEffect(() => setModels([]), [c.provider]);
 
   const provider = state.providers[c.provider];
   const keySaved = c.has[provider.keyField];
+  const keyOptional = provider.needsKey === false;
+  const keyPlaceholder =
+    c.provider === "silk" ? "sk-… from silkcompute.com" : c.provider === "lmstudio" ? "not needed unless LM Studio asks for one" : "sk-ant-…";
 
   const loadModels = async () => {
     setLoadingModels(true);
@@ -67,17 +72,30 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
           options={[
             { value: "anthropic", label: "Anthropic", icon: <Sparkles size={14} /> },
             { value: "silk", label: "Silk Compute", icon: <Bot size={14} /> },
+            { value: "lmstudio", label: "LM Studio", icon: <Cpu size={14} /> },
           ]}
         />
         <motion.div key={c.provider} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="stack">
-          <Field label={`${provider.label} API key`}>
-            <SecretInput saved={keySaved} placeholder={c.provider === "silk" ? "sk-… from silkcompute.com" : "sk-ant-…"} onSave={(v) => set({ [provider.keyField]: v })} />
+          <Field label={`${provider.label} API key`} hint={keyOptional ? "Optional: only needed if you turned on authentication in LM Studio's server settings." : undefined}>
+            <SecretInput saved={keySaved} placeholder={keyPlaceholder} onSave={(v) => set({ [provider.keyField]: v })} />
           </Field>
+          {c.provider === "lmstudio" && (
+            <Field label="Server URL" hint={<>Where LM Studio's local server listens. Start it in LM Studio's <b>Developer</b> tab and keep <code>/v1</code> on the end.</>}>
+              <input
+                value={baseUrl}
+                placeholder="http://127.0.0.1:1234/v1"
+                spellCheck={false}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                onBlur={() => baseUrl !== c.lmBaseUrl && set({ lmBaseUrl: baseUrl })}
+                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+              />
+            </Field>
+          )}
           <Field
             label="Model"
             right={
               <span className="inline-actions">
-                <button className="link" onClick={loadModels} disabled={!keySaved || loadingModels}>
+                <button className="link" onClick={loadModels} disabled={(!keySaved && !keyOptional) || loadingModels}>
                   <RefreshCw size={13} className={loadingModels ? "spin" : ""} /> load list
                 </button>
               </span>
@@ -98,7 +116,7 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
               ))}
             </datalist>
           </Field>
-          <Button onClick={test} loading={testing} disabled={!keySaved}>
+          <Button onClick={test} loading={testing} disabled={!keySaved && !keyOptional}>
             <FlaskConical size={16} /> Test it
           </Button>
         </motion.div>
