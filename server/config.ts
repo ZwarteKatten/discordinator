@@ -26,6 +26,7 @@ export const DEFAULTS: Config = {
   typingSim: true,
   replyAsReply: true,
   aiTag: "",
+  aiTagNewline: false,
   ignoreBots: true,
   saveSecrets: false,
   slurFilter: true,
@@ -115,6 +116,7 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "ignoreBots":
       case "saveSecrets":
       case "slurFilter":
+      case "aiTagNewline":
         next[k] = !!v;
         break;
     }

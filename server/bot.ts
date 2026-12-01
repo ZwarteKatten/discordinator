@@ -24,13 +24,13 @@ function cleanContent(m: DMessage): string {
 }
 
 /** Strip common model mistakes: "Name: msg", wrapping quotes, code fences. Enforce Discord's 2000 char cap. */
-function tidyOutput(raw: string, username: string, tag: string): string {
+function tidyOutput(raw: string, username: string, tag: string, tagNewline: boolean): string {
   let s = raw.trim();
   s = s.replace(/^```[a-z]*\n?|```$/g, "").trim();
   const prefix = new RegExp(`^\\[?${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: \\(you\\))?\\]?:\\s*`, "i");
   s = s.replace(prefix, "");
   if (/^".*"$/s.test(s)) s = s.slice(1, -1);
-  const suffix = tag ? ` ${tag}` : "";
+  const suffix = tag ? (tagNewline ? `\n${tag}` : ` ${tag}`) : "";
   return (s.slice(0, 2000 - suffix.length) + suffix).trim();
 }
 
@@ -151,7 +151,7 @@ export class Engine {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
         raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
-        text = tidyOutput(raw, username, cfg.aiTag);
+        text = tidyOutput(raw, username, cfg.aiTag, cfg.aiTagNewline);
         const check = checkText(text, filterOpts);
         if (!check.blocked) break;
         this.log("warn", `filter caught a ${check.reasons.join(" + ")} in the AI's reply: "${maskForLog(text, filterOpts)}"${attempt < 2 ? ", retrying once" : ", dropping it (nothing sent)"}`);

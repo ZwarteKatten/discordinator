@@ -28,6 +28,7 @@ export interface Config {
   typingSim: boolean;
   replyAsReply: boolean;
   aiTag: string; // appended to every AI message; "" = off
+  aiTagNewline: boolean; // put the tag on its own line (needed for Discord's "-# " subtext)
   ignoreBots: boolean;
   saveSecrets: boolean;
   slurFilter: boolean; // block the n-word (and dodges of it) in AI output

@@ -43,6 +43,7 @@ Open Discord in a browser → `F12` → **Network** tab → click any channel �
 | **Reply chance** | Dice roll per trigger, so it doesn't answer *everything* |
 | **Context messages** | How many recent messages the model sees |
 | **Tag on AI messages** | Optional suffix like `🤖` on every AI message |
+| **Put tag on its own line** | Puts the tag on a new line, so line-start formatting like `-# sent by ai` (small grey text) works |
 | **Fake typing** | Shows "is typing…" for a beat first |
 | **Send as a reply** | Uses Discord's reply arrow on the triggering message |
 

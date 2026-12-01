@@ -216,6 +216,13 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .toggles { display: flex; flex-direction: column; gap: 12px; padding-top: 4px; border-top: 1px solid var(--border); padding-top: 14px; }
 
+.tag-preview { display: flex; flex-direction: column; gap: 4px; }
+.tag-preview-msg { padding: 9px 12px; border-radius: 10px; background: #313338; font-family: "gg sans", var(--font); font-size: 15px; line-height: 1.375; color: #dbdee1; }
+.tp-sub { display: inline-block; font-size: 12px; color: #949ba4; }
+.tp-h1 { display: inline-block; font-size: 24px; font-weight: 700; }
+.tp-h2 { display: inline-block; font-size: 20px; font-weight: 700; }
+.tp-h3 { display: inline-block; font-size: 16px; font-weight: 700; }
+
 /* ---------- run panel ---------- */
 .run { flex: none; position: relative; overflow: hidden; }
 .run.is-running { border-color: color-mix(in srgb, var(--accent-2) 40%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 20%, transparent), 0 20px 60px -20px color-mix(in srgb, var(--accent-2) 50%, transparent); }

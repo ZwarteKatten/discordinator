@@ -111,6 +111,21 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
         <Field label="Tag on AI messages" hint="Optional. e.g. “🤖” gets appended to everything the AI sends.">
           <input value={tag} placeholder="(none)" onChange={(e) => setTag(e.target.value)} onBlur={() => tag !== c.aiTag && set({ aiTag: tag })} />
         </Field>
+        <Switch
+          checked={c.aiTagNewline}
+          onChange={(v) => set({ aiTagNewline: v })}
+          label="Put tag on its own line"
+          hint={<>Needed for Discord formatting that only works at the start of a line, like <code>-# sent by ai</code> (small grey text).</>}
+        />
+        {tag && (
+          <div className="tag-preview">
+            <span className="hint">Preview</span>
+            <div className="tag-preview-msg">
+              lmao no way{c.aiTagNewline ? <br /> : " "}
+              <TagPreview tag={tag} ownLine={c.aiTagNewline} />
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card title="Filter" icon={<ShieldCheck size={18} />} delay={0.125}>
@@ -162,4 +177,12 @@ export function SettingsPanel({ state, onState }: { state: AppState; onState: (s
       </Card>
     </div>
   );
+}
+
+/** Rough Discord rendering of the tag: "-# " subtext, "# "/"## "/"### " headers only work at the start of a line. */
+function TagPreview({ tag, ownLine }: { tag: string; ownLine: boolean }) {
+  const m = tag.match(/^(-#|#{1,3})\s+(.*)$/);
+  if (!m || !ownLine) return <span>{tag}</span>;
+  const cls = m[1] === "-#" ? "tp-sub" : `tp-h${m[1].length}`;
+  return <span className={cls}>{m[2]}</span>;
 }
