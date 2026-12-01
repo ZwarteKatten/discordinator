@@ -1,6 +1,6 @@
 # discordMCP
 
-A localhost control panel that lets **Claude** (Anthropic API) or a **Silk Compute** model reply in Discord as you. Paste your token, click the channels you want it to watch, pick a brain, hit play.
+A localhost control panel that lets **Claude** (Anthropic API), a **Silk Compute** model, or a model running locally in **LM Studio** reply in Discord as you. Paste your token, click the channels you want it to watch, pick a brain, hit play.
 
 Everything is TypeScript: a zero-dependency Node server (`server/`) plus a React + Motion panel (`web/`).
 
@@ -22,7 +22,7 @@ npm start
 
 1. Paste your Discord token and hit **Connect**.
 2. Pick a server on the left rail and click a channel (the eye lights up green = watched). DMs are under the 💬 button.
-3. In **Brain**, pick Anthropic or Silk Compute, paste the API key, and hit **Test it**.
+3. In **Brain**, pick Anthropic, Silk Compute or LM Studio, paste the API key (LM Studio needs none by default), and hit **Test it**.
 4. Hit the big ▶ button.
 
 ### Getting your token
@@ -57,8 +57,16 @@ System prompt placeholders: `{username}`, `{where}`, `{channel}`, `{server}`.
 ### Providers
 - **Anthropic** — `https://api.anthropic.com/v1/messages`, key from console.anthropic.com. Default model `claude-haiku-5-5` (fast and cheap).
 - **Silk Compute** — OpenAI-compatible `https://api.silkcompute.com/chat/completions`, key from silkcompute.com. Default model `deepseek-v4.1-flash-1017-uncensored`.
+- **LM Studio** — a model running on your own machine, via LM Studio's OpenAI-compatible server at `http://127.0.0.1:1234/v1`. No API key needed (only if you enabled auth in LM Studio). Set **Server URL** in the panel if you changed the port.
 
 Hit **load list** next to Model to pull the provider's model list.
+
+### Running a local model with LM Studio
+1. In LM Studio, load a chat model, then open the **Developer** tab and switch on **Start server** (port 1234 by default).
+2. In the panel's **Brain** card, pick **LM Studio**. Leave the API key empty unless you turned on authentication in LM Studio's server settings.
+3. Hit **load list**, pick the model identifier LM Studio shows (e.g. `qwen2.5-7b-instruct`), then **Test it**.
+
+Keep the server URL pointed at the machine running this app; the request is made by the Node server, not the browser, so `127.0.0.1` works even though the panel is a web page. Small local models are noticeably worse at the `SKIP` instruction and at staying in character, so pair them with **Draft first**.
 
 ---
 
@@ -73,7 +81,7 @@ npm run dev                  # hot-reload: API on :7171 + Vite on :5173
 npm run typecheck            # tsc on server + web
 ```
 
-Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `PORT`.
+Optional env vars (override config.json, never written to disk): `DISCORD_TOKEN`, `ANTHROPIC_API_KEY`, `SILK_API_KEY`, `LMSTUDIO_API_KEY`, `LMSTUDIO_BASE_URL`, `PORT`.
 
 ### Secrets
 By default your token and API keys live **in memory only** and are forgotten when the server stops. Turn on **Remember token & keys** to save them in `config.json` (gitignored). Non-secret settings (prompt, sliders, watched channels) are always saved there.
@@ -89,7 +97,7 @@ server/
   server.ts    HTTP API + SSE + static panel, CLI flags
   discord.ts   Discord REST + gateway client (no deps; Node's built-in fetch/WebSocket)
   bot.ts       auto-reply engine: triggers, cooldowns, prompt building, drafts
-  ai.ts        Anthropic + Silk Compute providers
+  ai.ts        Anthropic + Silk Compute + LM Studio providers
   filter.ts    n-word / blocked-word output filter
   config.ts    load/save/validate config.json
 shared/
