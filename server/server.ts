@@ -4,7 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { complete, listModels, PROVIDERS } from "./ai.ts";
+import { complete, listModels, needsKey, PROVIDERS } from "./ai.ts";
 import { channelLabel, Engine } from "./bot.ts";
 import type { AppState } from "../shared/types.ts";
 import { applyPatch, loadConfig, publicConfig, saveConfig, type Config, type WatchedChannel } from "./config.ts";
@@ -27,7 +27,8 @@ Usage: npm start -- [options]      (or: node server/server.ts [options])
   --dev          also trust the Vite dev server origin (localhost:5173); used by "npm run dev"
   --help         show this
 
-Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY`);
+Env vars (optional, override config.json): DISCORD_TOKEN, ANTHROPIC_API_KEY, SILK_API_KEY,
+                 LMSTUDIO_API_KEY, LMSTUDIO_BASE_URL`);
   process.exit(0);
 }
 const PORT = Number(opt("port", process.env.PORT ?? "7171"));
@@ -229,7 +230,7 @@ const routes: [string, RegExp, Handler][] = [
     const { running } = await readBody(req);
     if (running) {
       needDc();
-      if (!cfg[PROVIDERS[cfg.provider].keyField]) throw new Error(`Add a ${PROVIDERS[cfg.provider].label} API key first`);
+      if (needsKey(cfg.provider) && !cfg[PROVIDERS[cfg.provider].keyField]) throw new Error(`Add a ${PROVIDERS[cfg.provider].label} API key first`);
       if (!cfg.watched.length) throw new Error("Pick at least one channel to watch");
     }
     engine.running = !!running;
@@ -257,13 +258,14 @@ const routes: [string, RegExp, Handler][] = [
   }],
 
   ["GET", /^\/api\/models$/, async (_q, res) => {
-    json(res, 200, await listModels(cfg.provider, cfg[PROVIDERS[cfg.provider].keyField]));
+    json(res, 200, await listModels(cfg.provider, cfg[PROVIDERS[cfg.provider].keyField], cfg.lmBaseUrl));
   }],
 
   ["POST", /^\/api\/test-ai$/, async (_q, res) => {
     const out = await complete({
       provider: cfg.provider,
       apiKey: cfg[PROVIDERS[cfg.provider].keyField],
+      baseUrl: cfg.lmBaseUrl,
       model: cfg.model,
       maxTokens: 100,
       system: "You are a quick connectivity test.",
