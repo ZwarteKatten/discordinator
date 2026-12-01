@@ -150,7 +150,7 @@ export class Engine {
       for (let attempt = 1; attempt <= 2; attempt++) {
         this.log("ai", `asking ${PROVIDERS[cfg.provider].label} (${cfg.model}) with ${lines.length} msgs of context…${attempt > 1 ? " (retry)" : ""}`);
         const extraNudge = attempt > 1 ? "\n\nYour last draft used a blocked word. Write a different reply with no slurs or blocked words." : "";
-        raw = await complete({ provider: cfg.provider, apiKey, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
+        raw = await complete({ provider: cfg.provider, apiKey, baseUrl: cfg.lmBaseUrl, model: cfg.model, maxTokens: cfg.maxTokens, system: fill(cfg.systemPrompt) + guard + extraNudge, user });
         text = tidyOutput(raw, username, cfg.aiTag, cfg.aiTagNewline);
         const check = checkText(text, filterOpts);
         if (!check.blocked) break;
