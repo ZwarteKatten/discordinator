@@ -1,6 +1,6 @@
 // Types shared by the server and the React panel. No runtime code, no Node imports.
 
-export type ProviderId = "anthropic" | "silk";
+export type ProviderId = "anthropic" | "silk" | "lmstudio";
 export type TriggerMode = "mention" | "all" | "manual";
 export type SendMode = "auto" | "draft";
 export type LogLevel = "info" | "warn" | "error" | "in" | "out" | "ai";
@@ -16,6 +16,8 @@ export interface Config {
   discordToken: string;
   anthropicKey: string;
   silkKey: string;
+  lmKey: string;
+  lmBaseUrl: string; // LM Studio's OpenAI-compatible base URL (default http://127.0.0.1:1234/v1)
   provider: ProviderId;
   model: string;
   systemPrompt: string;
@@ -36,13 +38,15 @@ export interface Config {
   watched: WatchedChannel[];
 }
 
-export type SecretKey = "discordToken" | "anthropicKey" | "silkKey";
+export type SecretKey = "discordToken" | "anthropicKey" | "silkKey" | "lmKey";
 export type PublicConfig = Omit<Config, SecretKey> & { has: Record<SecretKey, boolean> };
 
 export interface ProviderInfo {
   label: string;
   defaultModel: string;
-  keyField: "anthropicKey" | "silkKey";
+  keyField: "anthropicKey" | "silkKey" | "lmKey";
+  baseUrl?: string; // default endpoint for OpenAI-compatible providers that can be pointed elsewhere
+  needsKey?: boolean; // false = local server, key optional (LM Studio)
 }
 
 export interface Draft {

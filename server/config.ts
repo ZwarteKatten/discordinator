@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Config, PublicConfig, SecretKey } from "../shared/types.ts";
+import { LM_STUDIO_BASE } from "./ai.ts";
 
 export type { Config, WatchedChannel, TriggerMode, SendMode } from "../shared/types.ts";
 
-export const SECRET_KEYS: SecretKey[] = ["discordToken", "anthropicKey", "silkKey"];
+export const SECRET_KEYS: SecretKey[] = ["discordToken", "anthropicKey", "silkKey", "lmKey"];
 
 export const DEFAULT_SYSTEM_PROMPT = `You are {username}, chatting on Discord in {where}.
 Write the next message exactly like {username} would: casual, short, match the tone and slang of the chat. Lowercase is fine. One message only, usually one line.
@@ -14,6 +15,8 @@ export const DEFAULTS: Config = {
   discordToken: "",
   anthropicKey: "",
   silkKey: "",
+  lmKey: "",
+  lmBaseUrl: LM_STUDIO_BASE,
   provider: "anthropic",
   model: "claude-haiku-5-5",
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
@@ -42,6 +45,8 @@ export function loadConfig(): Config {
   if (process.env.DISCORD_TOKEN) env.discordToken = process.env.DISCORD_TOKEN;
   if (process.env.ANTHROPIC_API_KEY) env.anthropicKey = process.env.ANTHROPIC_API_KEY;
   if (process.env.SILK_API_KEY) env.silkKey = process.env.SILK_API_KEY;
+  if (process.env.LMSTUDIO_API_KEY) env.lmKey = process.env.LMSTUDIO_API_KEY;
+  if (process.env.LMSTUDIO_BASE_URL) env.lmBaseUrl = process.env.LMSTUDIO_BASE_URL;
 
   let file: Partial<Config> = {};
   if (existsSync(FILE)) {
@@ -62,10 +67,10 @@ export function saveConfig(cfg: Config): void {
 
 /** Config safe to hand to the browser: secrets replaced with "is it set" booleans. */
 export function publicConfig(cfg: Config): PublicConfig {
-  const { discordToken, anthropicKey, silkKey, ...rest } = cfg;
+  const { discordToken, anthropicKey, silkKey, lmKey, ...rest } = cfg;
   return {
     ...rest,
-    has: { discordToken: !!discordToken, anthropicKey: !!anthropicKey, silkKey: !!silkKey },
+    has: { discordToken: !!discordToken, anthropicKey: !!anthropicKey, silkKey: !!silkKey, lmKey: !!lmKey },
   };
 }
 
@@ -81,11 +86,16 @@ export function applyPatch(cfg: Config, patch: Record<string, unknown>): Config 
       case "discordToken":
       case "anthropicKey":
       case "silkKey":
+      case "lmKey":
         if (typeof v === "string" && v.trim()) next[k] = v.trim().replace(/^"|"$/g, "");
         if (v === null) next[k] = ""; // explicit clear
         break;
       case "provider":
-        if (v === "anthropic" || v === "silk") next.provider = v;
+        if (v === "anthropic" || v === "silk" || v === "lmstudio") next.provider = v;
+        break;
+      case "lmBaseUrl":
+        if (typeof v === "string") next.lmBaseUrl = v.trim().replace(/\/+$/, "") || LM_STUDIO_BASE;
+        if (v === null) next.lmBaseUrl = LM_STUDIO_BASE;
         break;
       case "model":
       case "systemPrompt":
